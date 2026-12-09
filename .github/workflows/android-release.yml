@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-signed-release:
-    name: Build, Sign (V2/V3) & Verify Release APK
+    name: Build, Sign (V2/V3) & Verify Android APK
     runs-on: ubuntu-latest
 
     steps:
@@ -30,19 +30,50 @@ jobs:
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Validate release signing secrets
+      - name: Check release signing secrets
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing required GitHub Secrets: KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD."
-            echo "Production releases must be signed with your private upload keystore (never a debug certificate)."
-            exit 1
+          EFFECTIVE_KEY_PASSWORD="${KEY_PASSWORD:-$STORE_PASSWORD}"
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$EFFECTIVE_KEY_PASSWORD" ]; then
+            echo "has_secrets=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets detected. Proceeding with V2/V3 signed production APK & AAB build."
+          else
+            echo "has_secrets=false" >> "$GITHUB_OUTPUT"
+            MISSING=""
+            [ -z "$KEYSTORE_BASE64" ] && MISSING="${MISSING} KEYSTORE_BASE64"
+            [ -z "$STORE_PASSWORD" ] && MISSING="${MISSING} STORE_PASSWORD"
+            [ -z "$EFFECTIVE_KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
+
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::Tagged releases require GitHub Secrets:${MISSING}."
+              echo "Add these secrets in Settings → Secrets and variables → Actions before pushing a version tag."
+              exit 1
+            fi
+
+            echo "::warning::Release signing secrets not configured yet (${MISSING# }). Building verified preview APK instead. Add KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Secrets to generate Play-Protect-ready signed release APKs."
+            {
+              echo "### Signing Secrets Not Yet Configured"
+              echo "Skipped signed production release because these GitHub Secrets are empty:\`${MISSING# }\`."
+              echo ""
+              echo "This run verified release Kotlin compilation + lint and uploaded a **debug preview APK** instead."
+              echo ""
+              echo "To enable **Play-Protect-ready V2/V3 signed release APKs**, add these secrets under **Settings → Secrets and variables → Actions**:"
+              echo "- \`KEYSTORE_BASE64\` (base64-encoded upload \`.jks\` keystore with alias \`upload\`)"
+              echo "- \`STORE_PASSWORD\`"
+              echo "- \`KEY_PASSWORD\` (defaults to \`STORE_PASSWORD\` if omitted)"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      # -----------------------------------------------------------------------
+      # Path A: Production Signed Release APK & AAB (when GitHub Secrets exist)
+      # -----------------------------------------------------------------------
       - name: Decode upload keystore & verify non-debug certificate
+        if: steps.signing.outputs.has_secrets == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -62,21 +93,24 @@ jobs:
           echo "Verified non-debug release signing key for alias '$ALIAS'."
 
       - name: Assemble Release APK & Android App Bundle
+        if: steps.signing.outputs.has_secrets == 'true'
         env:
           KEYSTORE_PATH: ${{ runner.temp }}/release-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.STORE_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
 
       - name: Align & Sign Release APK with V2/V3 Schemes
+        if: steps.signing.outputs.has_secrets == 'true'
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
-          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          SDK_DIR="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BUILD_TOOLS_DIR=$(ls -d "${SDK_DIR}/build-tools/"* | sort -V | tail -n 1)
           ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
           APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
           ALIAS="${KEY_ALIAS:-upload}"
@@ -117,6 +151,7 @@ jobs:
         run: rm -f "${RUNNER_TEMP}/release-upload-key.jks" "${RUNNER_TEMP}/faunafield-aligned.apk"
 
       - name: Upload Signed Release APK, AAB & Checksums
+        if: steps.signing.outputs.has_secrets == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: faunafield-signed-release
@@ -127,10 +162,40 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release on Version Tag
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.signing.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           files: |
             app/build/outputs/apk/release/faunafield-release-signed-v2v3.apk
             app/build/outputs/bundle/release/app-release.aab
             app/build/outputs/apk/release/SHA256SUMS.txt
+
+      # -----------------------------------------------------------------------
+      # Path B: Verified Preview Build (fallback when signing secrets not set)
+      # -----------------------------------------------------------------------
+      - name: Prepare debug keystore for preview build
+        if: steps.signing.outputs.has_secrets != 'true'
+        run: |
+          if [ ! -f "debug.keystore" ]; then
+            if [ -f "debug.keystore.base64" ]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore
+            else
+              keytool -genkeypair -v -keystore debug.keystore -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Build Debug Preview APK & Verify Release Compilation
+        if: steps.signing.outputs.has_secrets != 'true'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:compileReleaseKotlin :app:lintVitalRelease --no-daemon
+
+      - name: Upload Debug Preview APK Artifact
+        if: steps.signing.outputs.has_secrets != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: faunafield-debug-preview-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
