@@ -50,10 +50,10 @@ jobs:
           else
             echo "injected_from_secret=false" >> "$GITHUB_OUTPUT"
             if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-              echo "::error::app/google-services.json is missing. Commit it or set GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets before releasing."
+              echo "::error::app/google-services.json is missing. Commit it or set GOOGLE_SERVICES_JSON (raw JSON) or GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets before releasing."
               exit 1
             fi
-            echo "::warning::app/google-services.json is not present and GOOGLE_SERVICES_JSON_BASE64 secret is unset. Commit app/google-services.json or add GOOGLE_SERVICES_JSON_BASE64 to enable Firebase Auth & Firestore in CI builds."
+            echo "::warning::app/google-services.json is not present and GOOGLE_SERVICES_JSON / GOOGLE_SERVICES_JSON_BASE64 secrets are unset. Commit app/google-services.json or paste its contents into the GOOGLE_SERVICES_JSON GitHub Secret to enable Firebase Auth & Firestore in CI builds."
           fi
 
           if [ -f "app/google-services.json" ]; then
@@ -61,7 +61,7 @@ jobs:
               echo "::error::app/google-services.json does not contain package com.aistudio.faunafield.wlrkqx."
               exit 1
             fi
-            if ! grep -q '"client_type": 3' app/google-services.json; then
+            if ! grep -Eq '"client_type"[[:space:]]*:[[:space:]]*3' app/google-services.json; then
               echo "::warning::No Web OAuth client (client_type 3) detected in app/google-services.json; Google Sign-In requires a Web OAuth client."
             fi
           fi
