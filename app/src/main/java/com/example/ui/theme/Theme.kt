@@ -59,6 +59,29 @@ private val FaunaDarkColorScheme = darkColorScheme(
     outlineVariant = NightOutlineVariant
 )
 
+private val FaunaRedNightColorScheme = darkColorScheme(
+    primary = RedNightPrimary,
+    onPrimary = RedNightOnPrimary,
+    primaryContainer = RedNightPrimaryContainer,
+    onPrimaryContainer = RedNightOnPrimaryContainer,
+    secondary = RedNightSecondary,
+    onSecondary = RedNightOnSecondary,
+    secondaryContainer = RedNightSecondaryContainer,
+    onSecondaryContainer = RedNightOnSecondaryContainer,
+    tertiary = RedNightTertiary,
+    onTertiary = RedNightOnTertiary,
+    tertiaryContainer = RedNightTertiaryContainer,
+    onTertiaryContainer = RedNightOnTertiaryContainer,
+    background = RedNightBackground,
+    onBackground = RedNightOnBackground,
+    surface = RedNightSurface,
+    onSurface = RedNightOnBackground,
+    surfaceVariant = RedNightSurfaceVariant,
+    onSurfaceVariant = RedNightOnSurfaceVariant,
+    outline = RedNightOutline,
+    outlineVariant = RedNightOutlineVariant
+)
+
 val FaunaShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -69,17 +92,23 @@ val FaunaShapes = Shapes(
 @Composable
 fun FaunaFieldTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    redNightMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) FaunaDarkColorScheme else FaunaLightColorScheme
+    val isDarkEffective = darkTheme || redNightMode
+    val colorScheme = when {
+        redNightMode -> FaunaRedNightColorScheme
+        darkTheme -> FaunaDarkColorScheme
+        else -> FaunaLightColorScheme
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !darkTheme
-                controller.isAppearanceLightNavigationBars = !darkTheme
+                controller.isAppearanceLightStatusBars = !isDarkEffective
+                controller.isAppearanceLightNavigationBars = !isDarkEffective
             }
         }
     }
@@ -90,4 +119,5 @@ fun FaunaFieldTheme(
         content = content
     )
 }
+
 

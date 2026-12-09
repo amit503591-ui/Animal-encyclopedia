@@ -212,6 +212,71 @@ object ReportExporter {
         return file
     }
 
+    fun exportTrackToGpx(
+        context: Context,
+        track: com.example.data.model.ExpeditionTrackEntity,
+        points: List<com.example.data.model.TrackBreadcrumbPoint>,
+        sightings: List<LocalExpeditionLogEntity>
+    ): File {
+        val dir = File(context.filesDir, "exports").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(track.startedAtMillis))
+        val slug = track.name.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(24).ifBlank { "transect" }
+        val file = File(dir, "faunafield_${slug}_$stamp.gpx")
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+
+        fun xmlEscape(s: String): String = s
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+
+        val sb = StringBuilder()
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        sb.appendLine("""<gpx version="1.1" creator="FaunaField Android" xmlns="http://www.topografix.com/GPX/1/1">""")
+        sb.appendLine("  <metadata>")
+        sb.appendLine("    <name>${xmlEscape(track.name)}</name>")
+        sb.appendLine("    <time>${isoFmt.format(Date(track.startedAtMillis))}</time>")
+        sb.appendLine("  </metadata>")
+
+        // Include geo-tagged wildlife sightings as GPX waypoints
+        sightings.filter { it.latitude != 0.0 || it.longitude != 0.0 }.forEach { log ->
+            sb.appendLine(
+                String.format(
+                    Locale.US,
+                    """  <wpt lat="%.6f" lon="%.6f">""",
+                    log.latitude,
+                    log.longitude
+                )
+            )
+            sb.appendLine("    <name>${xmlEscape(log.speciesName)} [${xmlEscape(log.conservationStatus)}]</name>")
+            sb.appendLine("    <desc>${xmlEscape(log.notes.ifBlank { log.scientificName })}</desc>")
+            sb.appendLine("    <time>${isoFmt.format(Date(log.capturedAtMillis))}</time>")
+            sb.appendLine("  </wpt>")
+        }
+
+        sb.appendLine("  <trk>")
+        sb.appendLine("    <name>${xmlEscape(track.name)}</name>")
+        sb.appendLine("    <trkseg>")
+        points.forEach { pt ->
+            sb.appendLine(
+                String.format(
+                    Locale.US,
+                    """      <trkpt lat="%.6f" lon="%.6f"><ele>%.1f</ele><time>%s</time></trkpt>""",
+                    pt.lat,
+                    pt.lng,
+                    pt.altitudeM,
+                    isoFmt.format(Date(pt.timestampMillis))
+                )
+            )
+        }
+        sb.appendLine("    </trkseg>")
+        sb.appendLine("  </trk>")
+        sb.appendLine("</gpx>")
+
+        file.writeText(sb.toString(), Charsets.UTF_8)
+        return file
+    }
+
     fun shareExportedFile(context: Context, file: File, mimeType: String) {
         val uri = FileProvider.getUriForFile(
             context,
@@ -228,3 +293,4 @@ object ReportExporter {
         context.startActivity(Intent.createChooser(intent, "Share Research Report"))
     }
 }
+

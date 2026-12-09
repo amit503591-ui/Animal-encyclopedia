@@ -70,7 +70,11 @@ data class CachedMapRegionEntity(
     val cacheSizeKb: Long,
     val cachedAtMillis: Long,
     val highlights: String,
-    val bestSeason: String
+    val bestSeason: String,
+    val mapStyle: String = "terrain", // terrain (OpenTopoMap), standard (OSM)
+    val minElevationM: Int = 0,
+    val maxElevationM: Int = 0,
+    val terrainProfileCsv: String = "" // 9-point elevation relief samples in meters
 )
 
 @Keep
@@ -230,4 +234,41 @@ data class DailyWeatherPoint(
     val sunrise: String,
     val sunset: String
 )
+
+@Entity(tableName = "expedition_gear_items")
+data class ExpeditionGearItemEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val category: String, // Survival, Navigation, Optics & Field, First Aid, Shelter & Clothing, Water & Food, Power & Audio
+    val quantity: Int = 1,
+    val weightGrams: Int = 0,
+    val isEssential: Boolean = false,
+    val isPacked: Boolean = false,
+    val notes: String = "",
+    val biomeTag: String = "Core",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "expedition_tracks")
+data class ExpeditionTrackEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val regionName: String,
+    val startedAtMillis: Long,
+    val endedAtMillis: Long,
+    val distanceMeters: Double,
+    val elevationGainMeters: Double,
+    val pointCount: Int,
+    val pointsJson: String, // JSON array of {lat, lng, alt, ts}
+    val notes: String = ""
+)
+
+data class TrackBreadcrumbPoint(
+    val lat: Double,
+    val lng: Double,
+    val altitudeM: Double,
+    val timestampMillis: Long
+)
+
+
 

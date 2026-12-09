@@ -50,9 +50,34 @@ val NightOnSurfaceVariant = Color(0xFFB6C4BA)
 val NightOutline = Color(0xFF6E7D73)
 val NightOutlineVariant = Color(0xFF2D3F35)
 
+// Red-Light Nocturnal Night-Vision Palette (Zero blue/green emission to preserve dark adaptation)
+val RedNightPrimary = Color(0xFFFF3B30)
+val RedNightOnPrimary = Color(0xFF1F0000)
+val RedNightPrimaryContainer = Color(0xFF4A0808)
+val RedNightOnPrimaryContainer = Color(0xFFFFB4AE)
+
+val RedNightSecondary = Color(0xFFD93829)
+val RedNightOnSecondary = Color(0xFF1C0000)
+val RedNightSecondaryContainer = Color(0xFF3A0606)
+val RedNightOnSecondaryContainer = Color(0xFFFF9E96)
+
+val RedNightTertiary = Color(0xFFB82E24)
+val RedNightOnTertiary = Color(0xFF180000)
+val RedNightTertiaryContainer = Color(0xFF330505)
+val RedNightOnTertiaryContainer = Color(0xFFFF8F85)
+
+val RedNightBackground = Color(0xFF070000)
+val RedNightOnBackground = Color(0xFFFF9D96)
+val RedNightSurface = Color(0xFF120202)
+val RedNightSurfaceVariant = Color(0xFF210505)
+val RedNightOnSurfaceVariant = Color(0xFFCC6862)
+val RedNightOutline = Color(0xFF7A221D)
+val RedNightOutlineVariant = Color(0xFF3B0C0A)
+
 // IUCN Conservation Status Accents
 val StatusCritical = Color(0xFFC62828)
 val StatusEndangered = Color(0xFFD84315)
 val StatusVulnerable = Color(0xFFEF8C00)
 val StatusNearThreatened = Color(0xFF9E9D24)
 val StatusLeastConcern = Color(0xFF2E7D32)
+

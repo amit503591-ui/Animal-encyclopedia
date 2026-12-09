@@ -177,13 +177,7 @@ class WildlifeAiRepository {
         bitmap: Bitmap,
         languageCode: String
     ): AiIdentificationResult {
-        val languageName = when (languageCode) {
-            "es" -> "Spanish"
-            "fr" -> "French"
-            "hi" -> "Hindi"
-            "sw" -> "Swahili"
-            else -> "English"
-        }
+        val languageName = resolveLanguageName(languageCode)
         val scaledBitmap = scaleBitmapForAi(bitmap, maxDim = 1024)
         val prompt = content {
             image(scaledBitmap)
@@ -194,7 +188,54 @@ class WildlifeAiRepository {
                     "If no animal or bird is visible, set commonName to 'No Wildlife Detected' and confidencePercent to 0."
             )
         }
+        return runIdentificationPrompt(prompt)
+    }
 
+    suspend fun identifyTrackOrSignFromPhoto(
+        bitmap: Bitmap,
+        signType: String,
+        measuredCm: Float,
+        languageCode: String
+    ): AiIdentificationResult {
+        val languageName = resolveLanguageName(languageCode)
+        val scaledBitmap = scaleBitmapForAi(bitmap, maxDim = 1024)
+        val prompt = content {
+            image(scaledBitmap)
+            text(
+                "You are a master wildlife tracker and field zoologist. Analyze this wildlife field sign photo.\n" +
+                    "Sign Type: $signType\n" +
+                    "Researcher-measured size using field ruler: ${String.format(java.util.Locale.US, "%.1f", measuredCm)} cm.\n" +
+                    "Identify the most likely species that left this $signType (analyzing toe count, claw marks, stride symmetry, scat composition/diameter, feather barbs/barring, or nest materials). " +
+                    "Write descriptive fields in $languageName, include diagnostic track/sign measurements in identificationTips, keep scientificName in Latin binomial form, and keep category and conservationStatus to the exact schema enum values. " +
+                    "If no wildlife track, scat, feather, or sign is visible, set commonName to 'No Track or Sign Detected' and confidencePercent to 0."
+            )
+        }
+        return runIdentificationPrompt(prompt)
+    }
+
+    suspend fun identifyWildlifeFromAudio(
+        audioBytes: ByteArray,
+        mimeType: String,
+        languageCode: String
+    ): AiIdentificationResult {
+        val languageName = resolveLanguageName(languageCode)
+        if (audioBytes.isEmpty()) {
+            throw IllegalArgumentException("Recorded audio clip is empty.")
+        }
+        val prompt = content {
+            inlineData(audioBytes, mimeType)
+            text(
+                "You are an expert bioacoustics ornithologist and wildlife researcher. Listen carefully to this field audio recording and identify the bird song, frog call, insect stridulation, or mammal vocalization heard. " +
+                    "Write descriptive fields (commonName, habitat, diet, lifespan, identificationTips, fieldFact, sightseeingAreas) in $languageName. " +
+                    "In identificationTips, describe the acoustic signature (pitch kHz, cadence, phrasing, call vs song). " +
+                    "Keep scientificName in Latin binomial form and category/conservationStatus to exact schema enums. " +
+                    "If only silence or human noise is heard, set commonName to 'No Wildlife Call Detected' and confidencePercent to 0."
+            )
+        }
+        return runIdentificationPrompt(prompt)
+    }
+
+    private suspend fun runIdentificationPrompt(prompt: com.google.firebase.ai.type.Content): AiIdentificationResult {
         val jsonText = runWithFallback(primaryIdModel, fallbackIdModel) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -240,6 +281,14 @@ class WildlifeAiRepository {
             fieldFact = json.optString("fieldFact", ""),
             sightseeingAreas = areas
         )
+    }
+
+    private fun resolveLanguageName(languageCode: String): String = when (languageCode) {
+        "es" -> "Spanish"
+        "fr" -> "French"
+        "hi" -> "Hindi"
+        "sw" -> "Swahili"
+        else -> "English"
     }
 
     suspend fun suggestSightseeingAreas(

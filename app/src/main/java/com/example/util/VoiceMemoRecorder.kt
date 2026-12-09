@@ -46,6 +46,15 @@ class VoiceMemoRecorder(private val context: Context) {
         }
     }
 
+    fun getMaxAmplitudeNormalized(): Float {
+        return try {
+            val amp = recorder?.maxAmplitude ?: 0
+            (amp / 22000f).coerceIn(0.05f, 1f)
+        } catch (_: Exception) {
+            0.05f
+        }
+    }
+
     fun stopRecording(): Pair<File?, Long> {
         val file = activeOutputFile
         val elapsedSec = ((System.currentTimeMillis() - recordStartMs) / 1000L).coerceAtLeast(1L)

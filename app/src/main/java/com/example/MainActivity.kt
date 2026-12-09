@@ -20,18 +20,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TrackChanges
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -119,13 +121,14 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val prefs by appPrefs.state.collectAsStateWithLifecycle(initialValue = AppPreferencesState())
+            val redNightMode = prefs.darkMode == "red_night"
             val darkTheme = when (prefs.darkMode) {
-                "dark" -> true
+                "dark", "red_night" -> true
                 "light" -> false
                 else -> isSystemInDarkTheme()
             }
 
-            FaunaFieldTheme(darkTheme = darkTheme) {
+            FaunaFieldTheme(darkTheme = darkTheme, redNightMode = redNightMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -230,6 +233,8 @@ private fun FaunaFieldShell(
     val selectedStatus by viewModel.selectedStatus.collectAsStateWithLifecycle()
     val aiIdState by viewModel.aiIdState.collectAsStateWithLifecycle()
     val expeditionLogs by viewModel.expeditionLogs.collectAsStateWithLifecycle()
+    val savedTracks by viewModel.savedTracks.collectAsStateWithLifecycle()
+    val gearChecklistItems by viewModel.gearChecklistItems.collectAsStateWithLifecycle()
     val cachedRegions by viewModel.cachedMapRegions.collectAsStateWithLifecycle()
     val cachingRegionId by viewModel.cachingRegionId.collectAsStateWithLifecycle()
     val cachedWeatherForecasts by viewModel.cachedWeatherForecasts.collectAsStateWithLifecycle()
@@ -244,6 +249,7 @@ private fun FaunaFieldShell(
     var selectedSpecies by remember { mutableStateOf<WildlifeSpeciesEntity?>(null) }
     var expeditionPrefill by remember { mutableStateOf<ExpeditionPrefill?>(null) }
     var initialSightseeingQuery by remember { mutableStateOf<String?>(null) }
+    var openSosRequest by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -294,7 +300,7 @@ private fun FaunaFieldShell(
     }
 
     val tabs = listOf(
-        NavTab(strings.tabGuide, Icons.Filled.MenuBook, Icons.Outlined.MenuBook, "nav_guide"),
+        NavTab(strings.tabGuide, Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook, "nav_guide"),
         NavTab(strings.tabIdentify, Icons.Filled.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_identify"),
         NavTab(strings.tabExpeditions, Icons.Filled.TrackChanges, Icons.Outlined.TrackChanges, "nav_logs"),
         NavTab(strings.tabCommunity, Icons.Filled.Forum, Icons.Outlined.Forum, "nav_community"),
@@ -323,21 +329,46 @@ private fun FaunaFieldShell(
                         containerColor = MaterialTheme.colorScheme.background
                     ),
                     actions = {
-                        val isCurrentlyDark = when (prefs.darkMode) {
-                            "dark" -> true
-                            "light" -> false
-                            else -> isSystemInDarkTheme()
+                        IconButton(
+                            onClick = {
+                                openSosRequest = true
+                                selectedTab = 4
+                            },
+                            modifier = Modifier.testTag("quick_sos_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Emergency SOS Beacon & Compass",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        val systemDark = isSystemInDarkTheme()
+                        val effectiveMode = when (prefs.darkMode) {
+                            "light", "dark", "red_night" -> prefs.darkMode
+                            else -> if (systemDark) "dark" else "light"
                         }
                         IconButton(
                             onClick = {
-                                val nextMode = if (isCurrentlyDark) "light" else "dark"
+                                val nextMode = when (effectiveMode) {
+                                    "light" -> "dark"
+                                    "dark" -> "red_night"
+                                    else -> "light"
+                                }
                                 viewModel.setDarkMode(nextMode)
                             },
                             modifier = Modifier.testTag("day_night_toggle_button")
                         ) {
                             Icon(
-                                imageVector = if (isCurrentlyDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = if (isCurrentlyDark) "Switch to Light / Day Mode" else "Switch to Dark / Night Mode"
+                                imageVector = when (effectiveMode) {
+                                    "light" -> Icons.Default.DarkMode
+                                    "dark" -> Icons.Default.RemoveRedEye
+                                    else -> Icons.Default.LightMode
+                                },
+                                contentDescription = when (effectiveMode) {
+                                    "light" -> "Switch to Dark / Night Mode"
+                                    "dark" -> "Switch to Red Night-Vision Mode"
+                                    else -> "Switch to Light / Day Mode"
+                                }
                             )
                         }
                         IconButton(
@@ -460,21 +491,27 @@ private fun FaunaFieldShell(
                                     isOnline = isOnline,
                                     strings = strings,
                                     onIdentifyBitmap = viewModel::identifyPhoto,
+                                    onIdentifyTrackOrSign = viewModel::identifyTrackOrSign,
+                                    onIdentifyAudioCall = viewModel::identifyAudioCall,
                                     onSaveToOfflineGuide = viewModel::saveAiResultToOfflineGuide,
-                                    onLogResultToExpedition = { result, photoPath ->
+                                    onLogResultToExpedition = { result, photoPath, audioPath, audioDurationSec ->
                                         expeditionPrefill = ExpeditionPrefill(
                                             speciesName = result.commonName,
                                             scientificName = result.scientificName,
                                             category = result.category,
                                             conservationStatus = result.conservationStatus,
                                             locationName = result.sightseeingAreas.firstOrNull() ?: "",
-                                            localPhotoPath = photoPath
+                                            localPhotoPath = photoPath,
+                                            localAudioPath = audioPath,
+                                            voiceDurationSec = audioDurationSec
                                         )
                                         selectedTab = 2
                                     }
                                 )
                                 2 -> ExpeditionLogsScreen(
                                     logs = expeditionLogs,
+                                    savedTracks = savedTracks,
+                                    gearItems = gearChecklistItems,
                                     allSpecies = allSpecies,
                                     pendingSyncCount = pendingSyncCount,
                                     isSyncing = isSyncing,
@@ -485,6 +522,14 @@ private fun FaunaFieldShell(
                                     onAddLog = viewModel::addExpeditionLog,
                                     onDeleteLog = viewModel::deleteExpeditionLog,
                                     onSyncNow = { viewModel.syncPendingLogsNow(silent = false) },
+                                    onSaveTrack = viewModel::saveExpeditionTrack,
+                                    onDeleteTrack = viewModel::deleteExpeditionTrack,
+                                    onToggleGearPacked = viewModel::toggleGearPacked,
+                                    onUpdateGearQuantity = viewModel::updateGearQuantity,
+                                    onSaveGearItem = viewModel::saveGearItem,
+                                    onDeleteGearItem = viewModel::deleteGearItem,
+                                    onLoadBiomeGearKit = viewModel::loadBiomeGearKit,
+                                    onResetGearChecklist = viewModel::resetGearChecklist,
                                     onShowToast = { msg ->
                                         scope.launch { snackbarHostState.showSnackbar(msg) }
                                     }
@@ -503,6 +548,8 @@ private fun FaunaFieldShell(
                                 4 -> ExploreMapsScreen(
                                     cachedRegions = cachedRegions,
                                     cachedWeatherForecasts = cachedWeatherForecasts,
+                                    savedTracks = savedTracks,
+                                    expeditionLogs = expeditionLogs,
                                     presets = viewModel.mapPresets,
                                     cachingRegionId = cachingRegionId,
                                     cachingWeatherRegionId = cachingWeatherRegionId,
@@ -511,14 +558,19 @@ private fun FaunaFieldShell(
                                     tileManager = tileManager,
                                     weatherManager = weatherManager,
                                     initialSightseeingQuery = initialSightseeingQuery,
+                                    openSosRequest = openSosRequest,
                                     strings = strings,
                                     onClearInitialQuery = { initialSightseeingQuery = null },
+                                    onClearOpenSosRequest = { openSosRequest = false },
                                     onCachePreset = viewModel::cacheWildernessRegion,
                                     onDeleteCachedRegion = viewModel::deleteCachedRegion,
                                     onCachePresetWeather = viewModel::cachePresetWeather,
                                     onCacheCoordinatesWeather = viewModel::cacheWildernessWeather,
                                     onDeleteCachedWeather = viewModel::deleteCachedWeather,
-                                    onSuggestAreas = viewModel::suggestSightseeingAreas
+                                    onSuggestAreas = viewModel::suggestSightseeingAreas,
+                                    onShowMessage = { msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
                                 )
                             }
                         }

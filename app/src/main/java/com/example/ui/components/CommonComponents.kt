@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.RemoveRedEye
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -232,17 +233,26 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // Day / Light & Night / Dark Mode
+            // Day / Light, Night / Dark & Red-Light Nocturnal Night-Vision Mode
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = if (prefs.darkMode == "light") Icons.Default.LightMode else Icons.Default.DarkMode,
+                        imageVector = when (prefs.darkMode) {
+                            "light" -> Icons.Default.LightMode
+                            "red_night" -> Icons.Default.RemoveRedEye
+                            else -> Icons.Default.DarkMode
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Day / Night Display Mode", style = MaterialTheme.typography.titleSmall)
+                    Text("Day / Night & Nocturnal Vision", style = MaterialTheme.typography.titleSmall)
                 }
+                Text(
+                    text = "Red Night Vision removes blue & green wavelengths to preserve scotopic vision during owl, reptile & nocturnal mammal surveys.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -250,6 +260,7 @@ fun SettingsBottomSheet(
                     listOf(
                         "light" to "Light / Day",
                         "dark" to "Dark / Night",
+                        "red_night" to "Red Night Vision",
                         "system" to "System"
                     ).forEach { (key, label) ->
                         FilterChip(
@@ -258,6 +269,7 @@ fun SettingsBottomSheet(
                             leadingIcon = when (key) {
                                 "light" -> ({ Icon(Icons.Default.LightMode, contentDescription = null, modifier = Modifier.size(16.dp)) })
                                 "dark" -> ({ Icon(Icons.Default.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp)) })
+                                "red_night" -> ({ Icon(Icons.Default.RemoveRedEye, contentDescription = null, modifier = Modifier.size(16.dp)) })
                                 else -> null
                             },
                             label = { Text(label) },

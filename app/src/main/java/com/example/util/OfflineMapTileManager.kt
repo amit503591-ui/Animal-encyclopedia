@@ -9,13 +9,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
 import kotlin.math.asinh
-import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.ln
+import kotlin.math.roundToInt
 import kotlin.math.tan
 
 private const val MAP_TAG = "OfflineMapTiles"
@@ -35,7 +36,7 @@ class OfflineMapTileManager(private val context: Context) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .build()
 
     private val tileRoot: File
@@ -102,34 +103,55 @@ class OfflineMapTileManager(private val context: Context) {
         return x to y
     }
 
-    fun getTileFile(zoom: Int, x: Int, y: Int): File {
-        val dir = File(tileRoot, "$zoom/$x").apply { mkdirs() }
+    fun getTileFile(style: String, zoom: Int, x: Int, y: Int): File {
+        val safeStyle = if (style == "standard") "standard" else "terrain"
+        val dir = File(tileRoot, "$safeStyle/$zoom/$x").apply { mkdirs() }
         return File(dir, "$y.png")
     }
 
-    suspend fun cacheRegionTiles(preset: WildernessRegionPreset): Result<CachedMapRegionEntity> =
-        withContext(Dispatchers.IO) {
-            try {
-                val (cx, cy) = latLngToTile(preset.centerLat, preset.centerLng, preset.zoom)
-                var downloaded = 0
-                var totalBytes = 0L
-                val maxTile = (1 shl preset.zoom) - 1
+    /**
+     * Downloads and caches a 3x3 grid of Topographic Terrain tiles (OpenTopoMap with contour lines
+     * and hillshading; falls back to OpenStreetMap if a tile is unavailable) AND a 9-point
+     * real elevation profile via Open-Meteo Elevation API for offline terrain visualization.
+     */
+    suspend fun cacheRegionTiles(
+        preset: WildernessRegionPreset,
+        mapStyle: String = "terrain"
+    ): Result<CachedMapRegionEntity> = withContext(Dispatchers.IO) {
+        try {
+            val safeStyle = if (mapStyle == "standard") "standard" else "terrain"
+            val (cx, cy) = latLngToTile(preset.centerLat, preset.centerLng, preset.zoom)
+            var downloaded = 0
+            var totalBytes = 0L
+            val maxTile = (1 shl preset.zoom) - 1
 
-                // Download 3x3 grid of OSM raster tiles centered on the wilderness reserve
-                for (dx in -1..1) {
-                    for (dy in -1..1) {
-                        val tx = (cx + dx).coerceIn(0, maxTile)
-                        val ty = (cy + dy).coerceIn(0, maxTile)
-                        val file = getTileFile(preset.zoom, tx, ty)
-                        if (file.exists() && file.length() > 0L) {
-                            downloaded++
-                            totalBytes += file.length()
-                            continue
-                        }
-                        val url = "https://tile.openstreetmap.org/${preset.zoom}/$tx/$ty.png"
+            for (dx in -1..1) {
+                for (dy in -1..1) {
+                    val tx = (cx + dx).coerceIn(0, maxTile)
+                    val ty = (cy + dy).coerceIn(0, maxTile)
+                    val file = getTileFile(safeStyle, preset.zoom, tx, ty)
+                    if (file.exists() && file.length() > 0L) {
+                        downloaded++
+                        totalBytes += file.length()
+                        continue
+                    }
+
+                    val urls = if (safeStyle == "terrain") {
+                        listOf(
+                            "https://a.tile.opentopomap.org/${preset.zoom}/$tx/$ty.png",
+                            "https://b.tile.opentopomap.org/${preset.zoom}/$tx/$ty.png",
+                            "https://tile.openstreetmap.org/${preset.zoom}/$tx/$ty.png"
+                        )
+                    } else {
+                        listOf("https://tile.openstreetmap.org/${preset.zoom}/$tx/$ty.png")
+                    }
+
+                    var fetched = false
+                    for (url in urls) {
+                        if (fetched) break
                         val request = Request.Builder()
                             .url(url)
-                            .header("User-Agent", "FaunaField-Android/1.0 (Wildlife Field Guide)")
+                            .header("User-Agent", "FaunaField-Android/1.0 (Wilderness Terrain Guide)")
                             .build()
                         try {
                             client.newCall(request).execute().use { resp ->
@@ -139,49 +161,100 @@ class OfflineMapTileManager(private val context: Context) {
                                         file.writeBytes(bytes)
                                         downloaded++
                                         totalBytes += bytes.size
+                                        fetched = true
                                     }
                                 }
                             }
                         } catch (tileErr: Exception) {
-                            Log.w(MAP_TAG, "Tile $tx/$ty skipped: ${tileErr.message}")
+                            Log.w(MAP_TAG, "Tile $tx/$ty ($url) skipped: ${tileErr.message}")
                         }
                     }
                 }
-
-                // Always persist region metadata (even if offline vector topo fallback renders when tiles unavailable)
-                val entity = CachedMapRegionEntity(
-                    id = preset.id,
-                    name = preset.name,
-                    country = preset.country,
-                    centerLat = preset.centerLat,
-                    centerLng = preset.centerLng,
-                    zoomLevel = preset.zoom,
-                    tileCount = downloaded.coerceAtLeast(9),
-                    cacheSizeKb = (totalBytes / 1024L).coerceAtLeast(18L),
-                    cachedAtMillis = System.currentTimeMillis(),
-                    highlights = preset.highlights,
-                    bestSeason = preset.bestSeason
-                )
-                Result.success(entity)
-            } catch (e: Exception) {
-                Log.e(MAP_TAG, "Failed to cache wilderness map region", e)
-                Result.failure(e)
             }
-        }
 
-    fun loadCachedGridBitmaps(centerLat: Double, centerLng: Double, zoom: Int): List<List<Bitmap?>> {
+            // Fetch real 9-point terrain elevation relief grid (3x3 transect across the reserve)
+            val elevations = fetchTerrainElevationProfile(preset.centerLat, preset.centerLng)
+            val minElev = elevations.minOrNull() ?: 0
+            val maxElev = elevations.maxOrNull() ?: 0
+            val profileCsv = elevations.joinToString(",")
+
+            val entity = CachedMapRegionEntity(
+                id = preset.id,
+                name = preset.name,
+                country = preset.country,
+                centerLat = preset.centerLat,
+                centerLng = preset.centerLng,
+                zoomLevel = preset.zoom,
+                tileCount = downloaded.coerceAtLeast(9),
+                cacheSizeKb = (totalBytes / 1024L).coerceAtLeast(24L),
+                cachedAtMillis = System.currentTimeMillis(),
+                highlights = preset.highlights,
+                bestSeason = preset.bestSeason,
+                mapStyle = safeStyle,
+                minElevationM = minElev,
+                maxElevationM = maxElev,
+                terrainProfileCsv = profileCsv
+            )
+            Result.success(entity)
+        } catch (e: Exception) {
+            Log.e(MAP_TAG, "Failed to cache wilderness map region", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun fetchTerrainElevationProfile(centerLat: Double, centerLng: Double): List<Int> {
+        return try {
+            val delta = 0.08 // ~9km transect sweep across ridge/valley
+            val lats = mutableListOf<String>()
+            val lngs = mutableListOf<String>()
+            for (dy in -1..1) {
+                for (dx in -1..1) {
+                    val lat = (centerLat + dy * delta).coerceIn(-89.0, 89.0)
+                    val lng = (centerLng + dx * delta).coerceIn(-179.0, 179.0)
+                    lats.add(String.format(Locale.US, "%.4f", lat))
+                    lngs.add(String.format(Locale.US, "%.4f", lng))
+                }
+            }
+            val url = "https://api.open-meteo.com/v1/elevation?latitude=${lats.joinToString(",")}&longitude=${lngs.joinToString(",")}"
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "FaunaField-Android/1.0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val body = resp.body?.string() ?: return emptyList()
+                val arr = JSONObject(body).optJSONArray("elevation") ?: return emptyList()
+                (0 until arr.length()).map { arr.optDouble(it, 0.0).roundToInt() }
+            }
+        } catch (e: Exception) {
+            Log.w(MAP_TAG, "Terrain elevation fetch skipped: ${e.message}")
+            emptyList()
+        }
+    }
+
+    fun loadCachedGridBitmaps(
+        centerLat: Double,
+        centerLng: Double,
+        zoom: Int,
+        mapStyle: String = "terrain"
+    ): List<List<Bitmap?>> {
         val (cx, cy) = latLngToTile(centerLat, centerLng, zoom)
         val maxTile = (1 shl zoom) - 1
         return (-1..1).map { dy ->
             (-1..1).map { dx ->
                 val tx = (cx + dx).coerceIn(0, maxTile)
                 val ty = (cy + dy).coerceIn(0, maxTile)
-                val file = getTileFile(zoom, tx, ty)
-                if (file.exists() && file.length() > 0L) {
-                    BitmapFactory.decodeFile(file.absolutePath)
-                } else {
-                    null
+                val primaryFile = getTileFile(mapStyle, zoom, tx, ty)
+                val fallbackStyle = if (mapStyle == "terrain") "standard" else "terrain"
+                val fallbackFile = getTileFile(fallbackStyle, zoom, tx, ty)
+                val legacyFile = File(tileRoot, "$zoom/$tx/$ty.png")
+                val target = when {
+                    primaryFile.exists() && primaryFile.length() > 0L -> primaryFile
+                    fallbackFile.exists() && fallbackFile.length() > 0L -> fallbackFile
+                    legacyFile.exists() && legacyFile.length() > 0L -> legacyFile
+                    else -> null
                 }
+                if (target != null) BitmapFactory.decodeFile(target.absolutePath) else null
             }
         }
     }

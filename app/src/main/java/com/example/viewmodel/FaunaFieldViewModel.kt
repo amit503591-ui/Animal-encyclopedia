@@ -5,26 +5,33 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppPreferences
+import com.example.data.local.BiomeGearKit
 import com.example.data.local.FaunaDatabase
+import com.example.data.local.GearKitPresets
 import com.example.data.local.WildlifeSeedData
 import com.example.data.model.AiIdentificationResult
 import com.example.data.model.AppPreferencesState
 import com.example.data.model.CachedMapRegionEntity
 import com.example.data.model.CachedWeatherForecastEntity
 import com.example.data.model.CommunitySighting
+import com.example.data.model.ExpeditionGearItemEntity
+import com.example.data.model.ExpeditionTrackEntity
 import com.example.data.model.IdentificationTip
 import com.example.data.model.LocalExpeditionLogEntity
 import com.example.data.model.SightseeingAreaSuggestion
+import com.example.data.model.TrackBreadcrumbPoint
 import com.example.data.model.UiState
 import com.example.data.model.WildlifeSpeciesEntity
 import com.example.data.remote.FaunaFirestoreRepository
 import com.example.data.remote.WildlifeAiRepository
+import com.example.ui.components.serializeTrackPoints
 import com.example.util.ConnectivityMonitor
 import com.example.util.OfflineMapTileManager
 import com.example.util.WildernessRegionPreset
 import com.example.util.WildernessWeatherManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +43,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 private const val VM_TAG = "FaunaFieldVM"
@@ -172,6 +181,24 @@ class FaunaFieldViewModel(
     private val _cachingWeatherRegionId = MutableStateFlow<String?>(null)
     val cachingWeatherRegionId: StateFlow<String?> = _cachingWeatherRegionId.asStateFlow()
 
+    // --- Offline Expedition Gear & Survival Checklist ---
+    val gearChecklistItems: StateFlow<List<ExpeditionGearItemEntity>> = database.gearChecklistDao()
+        .observeAllGear()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    // --- Offline GPS Breadcrumb Transect Tracks ---
+    val savedTracks: StateFlow<List<ExpeditionTrackEntity>> = database.trackDao()
+        .observeAllTracks()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
     // --- Community Forum (Two-Tier Flow Error Unwrapping; never attaches listener in Guest Mode) ---
     private val notifiedRareIds = mutableSetOf<String>()
 
@@ -221,11 +248,24 @@ class FaunaFieldViewModel(
 
     init {
         seedOfflineEncyclopediaIfNeeded()
+        seedGearChecklistIfNeeded()
         if (!isGuest) {
             viewModelScope.launch {
                 migrateGuestLogsIfPresent()
                 observeCloudExpeditionMerge()
                 autoSyncWhenConnectionRestored()
+            }
+        }
+    }
+
+    private fun seedGearChecklistIfNeeded() {
+        viewModelScope.launch {
+            try {
+                if (database.gearChecklistDao().getCount() == 0) {
+                    database.gearChecklistDao().insertAllIgnoreExisting(GearKitPresets.coreStarterKit())
+                }
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Failed to seed offline gear checklist", e)
             }
         }
     }
@@ -336,7 +376,7 @@ class FaunaFieldViewModel(
         viewModelScope.launch { preferences.setRareAlertsEnabled(enabled) }
     }
 
-    // --- AI Photo Identification ---
+    // --- AI Photo, Track/Sign & Acoustic Call Identification ---
     fun identifyPhoto(bitmap: Bitmap) {
         if (!isEffectiveOnline.value) {
             _aiIdState.value = UiState.Error("Offline Mode is active or no internet connection. Switch online to run Gemini photo identification, or browse the Offline Field Guide.")
@@ -355,6 +395,70 @@ class FaunaFieldViewModel(
             } catch (e: Exception) {
                 Log.e(VM_TAG, "AI species identification failed", e)
                 _aiIdState.value = UiState.Error(e.localizedMessage ?: "Identification failed.")
+            }
+        }
+    }
+
+    fun identifyTrackOrSign(bitmap: Bitmap, signType: String, measuredCm: Float) {
+        if (!isEffectiveOnline.value) {
+            _aiIdState.value = UiState.Error("Offline Mode is active or no internet connection. Go online to run Gemini track & sign analysis.")
+            return
+        }
+        viewModelScope.launch {
+            _aiIdState.value = UiState.Loading
+            try {
+                val result = aiRepository.identifyTrackOrSignFromPhoto(
+                    bitmap = bitmap,
+                    signType = signType,
+                    measuredCm = measuredCm,
+                    languageCode = prefsState.value.language
+                )
+                _aiIdState.value = UiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "Track identification timed out", e)
+                _aiIdState.value = UiState.Error("Track identification timed out. Please retry with a closer photo.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Track identification failed", e)
+                _aiIdState.value = UiState.Error(e.localizedMessage ?: "Track & sign identification failed.")
+            }
+        }
+    }
+
+    fun identifyAudioCall(audioFile: File) {
+        if (!isEffectiveOnline.value) {
+            _aiIdState.value = UiState.Error("Offline Mode is active or no internet connection. Recording saved locally — go online to identify the call with Gemini.")
+            return
+        }
+        viewModelScope.launch {
+            _aiIdState.value = UiState.Loading
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    if (!audioFile.exists() || audioFile.length() == 0L) null else audioFile.readBytes()
+                }
+                if (bytes == null) {
+                    _aiIdState.value = UiState.Error("Audio recording file is empty. Please record a 4–15 second clip.")
+                    return@launch
+                }
+                if (bytes.size > 18 * 1024 * 1024) {
+                    _aiIdState.value = UiState.Error("Audio clip is too large (>18 MB). Please record a shorter clip.")
+                    return@launch
+                }
+                val result = aiRepository.identifyWildlifeFromAudio(
+                    audioBytes = bytes,
+                    mimeType = "audio/mp4",
+                    languageCode = prefsState.value.language
+                )
+                _aiIdState.value = UiState.Success(result)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "Acoustic call identification timed out", e)
+                _aiIdState.value = UiState.Error("Acoustic analysis timed out. Please retry with a clearer recording.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Acoustic call identification failed", e)
+                _aiIdState.value = UiState.Error(e.localizedMessage ?: "Acoustic call identification failed.")
             }
         }
     }
@@ -589,15 +693,19 @@ class FaunaFieldViewModel(
         }
     }
 
-    // --- Offline Map Caching & AI Sightseeing Suggestions ---
-    fun cacheWildernessRegion(preset: WildernessRegionPreset) {
+    // --- Offline Map Caching (Topographic Terrain + Standard) & AI Sightseeing Suggestions ---
+    fun cacheWildernessRegion(preset: WildernessRegionPreset, mapStyle: String = "terrain") {
         viewModelScope.launch {
             _cachingRegionId.value = preset.id
-            val result = mapTileManager.cacheRegionTiles(preset)
+            val result = mapTileManager.cacheRegionTiles(preset, mapStyle)
             _cachingRegionId.value = null
             result.onSuccess { entity ->
                 database.cachedMapDao().upsertRegion(entity)
-                _statusBanner.value = "Cached ${entity.name} (${entity.tileCount} tiles, ${entity.cacheSizeKb} KB) for offline use."
+                val styleLabel = if (entity.mapStyle == "terrain") "Topo Terrain" else "Standard"
+                val elevNote = if (entity.maxElevationM > 0 || entity.minElevationM != 0) {
+                    " · Elev ${entity.minElevationM}–${entity.maxElevationM}m"
+                } else ""
+                _statusBanner.value = "Cached ${entity.name} [$styleLabel] (${entity.tileCount} tiles, ${entity.cacheSizeKb} KB$elevNote)."
             }.onFailure { err ->
                 _statusBanner.value = err.localizedMessage ?: "Map caching failed."
             }
@@ -608,6 +716,43 @@ class FaunaFieldViewModel(
         viewModelScope.launch {
             database.cachedMapDao().deleteRegion(id)
             _statusBanner.value = "Removed offline map cache."
+        }
+    }
+
+    // --- Offline GPS Breadcrumb Transect Tracks ---
+    fun saveExpeditionTrack(
+        name: String,
+        regionName: String,
+        startedAtMillis: Long,
+        endedAtMillis: Long,
+        distanceMeters: Double,
+        elevationGainMeters: Double,
+        points: List<TrackBreadcrumbPoint>,
+        notes: String
+    ) {
+        viewModelScope.launch {
+            val cleanId = "trk_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            val entity = ExpeditionTrackEntity(
+                id = cleanId,
+                name = name.trim().ifBlank { "Field Transect" }.take(120),
+                regionName = regionName.trim().ifBlank { "Backcountry Sector" }.take(120),
+                startedAtMillis = startedAtMillis,
+                endedAtMillis = endedAtMillis,
+                distanceMeters = distanceMeters.coerceAtLeast(0.0),
+                elevationGainMeters = elevationGainMeters.coerceAtLeast(0.0),
+                pointCount = points.size,
+                pointsJson = serializeTrackPoints(points),
+                notes = notes.trim().take(600)
+            )
+            database.trackDao().upsertTrack(entity)
+            _statusBanner.value = "Saved offline GPS transect \"${entity.name}\" (${entity.pointCount} points)."
+        }
+    }
+
+    fun deleteExpeditionTrack(trackId: String) {
+        viewModelScope.launch {
+            database.trackDao().deleteTrack(trackId)
+            _statusBanner.value = "Removed GPS transect track."
         }
     }
 
@@ -656,6 +801,76 @@ class FaunaFieldViewModel(
             database.cachedWeatherDao().deleteWeather(regionId)
             weatherManager.deleteCachedRadarFiles(regionId)
             _statusBanner.value = "Removed offline weather & radar pack."
+        }
+    }
+
+    // --- Offline Gear & Survival Equipment Checklist ---
+    fun toggleGearPacked(itemId: String, packed: Boolean) {
+        viewModelScope.launch {
+            database.gearChecklistDao().setPacked(itemId, packed)
+        }
+    }
+
+    fun updateGearQuantity(itemId: String, quantity: Int) {
+        viewModelScope.launch {
+            database.gearChecklistDao().setQuantity(itemId, quantity.coerceIn(1, 99))
+        }
+    }
+
+    fun saveGearItem(
+        existingId: String?,
+        name: String,
+        category: String,
+        quantity: Int,
+        weightGrams: Int,
+        isEssential: Boolean,
+        notes: String,
+        biomeTag: String = "Custom",
+        isPacked: Boolean = false
+    ) {
+        val trimmedName = name.trim().take(100)
+        if (trimmedName.isBlank()) return
+        viewModelScope.launch {
+            val id = existingId ?: "gear_${UUID.randomUUID().toString().replace("-", "").take(14)}"
+            database.gearChecklistDao().upsertItem(
+                ExpeditionGearItemEntity(
+                    id = id,
+                    name = trimmedName,
+                    category = category,
+                    quantity = quantity.coerceIn(1, 99),
+                    weightGrams = weightGrams.coerceIn(0, 50000),
+                    isEssential = isEssential,
+                    isPacked = isPacked,
+                    notes = notes.trim().take(400),
+                    biomeTag = biomeTag
+                )
+            )
+            _statusBanner.value = if (existingId == null) {
+                "Added \"$trimmedName\" to offline gear checklist."
+            } else {
+                "Updated \"$trimmedName\"."
+            }
+        }
+    }
+
+    fun deleteGearItem(itemId: String) {
+        viewModelScope.launch {
+            database.gearChecklistDao().deleteById(itemId)
+            _statusBanner.value = "Removed gear item from checklist."
+        }
+    }
+
+    fun loadBiomeGearKit(kit: BiomeGearKit) {
+        viewModelScope.launch {
+            database.gearChecklistDao().insertAllIgnoreExisting(kit.items)
+            _statusBanner.value = "Added ${kit.name} survival kit (${kit.items.size} items) to offline checklist."
+        }
+    }
+
+    fun resetGearChecklist() {
+        viewModelScope.launch {
+            database.gearChecklistDao().resetAllPacked()
+            _statusBanner.value = "All gear items marked unpacked for your next expedition."
         }
     }
 

@@ -27,19 +27,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.TrackChanges
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,9 +63,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,9 +81,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.example.data.local.BiomeGearKit
+import com.example.data.model.ExpeditionGearItemEntity
+import com.example.data.model.ExpeditionTrackEntity
 import com.example.data.model.LocalExpeditionLogEntity
+import com.example.data.model.TrackBreadcrumbPoint
 import com.example.data.model.WildlifeSpeciesEntity
 import com.example.ui.components.ConservationBadge
+import com.example.ui.components.GearItemEditorDialog
+import com.example.ui.components.biodiversityAnalyticsSection
+import com.example.ui.components.expeditionTracksSection
+import com.example.ui.components.gearChecklistSection
 import com.example.util.AppStrings
 import com.example.util.ReportExporter
 import com.example.util.VoiceMemoRecorder
@@ -96,12 +110,16 @@ data class ExpeditionPrefill(
     val locationName: String = "",
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
-    val localPhotoPath: String? = null
+    val localPhotoPath: String? = null,
+    val localAudioPath: String? = null,
+    val voiceDurationSec: Long = 0L
 )
 
 @Composable
 fun ExpeditionLogsScreen(
     logs: List<LocalExpeditionLogEntity>,
+    savedTracks: List<ExpeditionTrackEntity>,
+    gearItems: List<ExpeditionGearItemEntity>,
     allSpecies: List<WildlifeSpeciesEntity>,
     pendingSyncCount: Int,
     isSyncing: Boolean,
@@ -124,6 +142,33 @@ fun ExpeditionLogsScreen(
     ) -> Unit,
     onDeleteLog: (String) -> Unit,
     onSyncNow: () -> Unit,
+    onSaveTrack: (
+        name: String,
+        regionName: String,
+        startedAtMillis: Long,
+        endedAtMillis: Long,
+        distanceMeters: Double,
+        elevationGainMeters: Double,
+        points: List<TrackBreadcrumbPoint>,
+        notes: String
+    ) -> Unit,
+    onDeleteTrack: (String) -> Unit,
+    onToggleGearPacked: (id: String, packed: Boolean) -> Unit,
+    onUpdateGearQuantity: (id: String, quantity: Int) -> Unit,
+    onSaveGearItem: (
+        existingId: String?,
+        name: String,
+        category: String,
+        quantity: Int,
+        weightGrams: Int,
+        isEssential: Boolean,
+        notes: String,
+        biomeTag: String,
+        isPacked: Boolean
+    ) -> Unit,
+    onDeleteGearItem: (String) -> Unit,
+    onLoadBiomeGearKit: (BiomeGearKit) -> Unit,
+    onResetGearChecklist: () -> Unit,
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -131,8 +176,18 @@ fun ExpeditionLogsScreen(
     var playingLogId by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(prefill != null) }
 
+    // 0 = Field Logs, 1 = Tracks & GPX, 2 = Gear & Survival Checklist, 3 = Analytics & Life List
+    var activeSubTab by rememberSaveable { mutableIntStateOf(0) }
+    var gearFilter by rememberSaveable { mutableStateOf("All") }
+    var showBiomeKits by rememberSaveable { mutableStateOf(false) }
+    var showGearEditor by remember { mutableStateOf(false) }
+    var editingGearItem by remember { mutableStateOf<ExpeditionGearItemEntity?>(null) }
+
     LaunchedEffect(prefill) {
-        if (prefill != null) showCreateDialog = true
+        if (prefill != null) {
+            activeSubTab = 0
+            showCreateDialog = true
+        }
     }
 
     DisposableEffect(voiceRecorder) {
@@ -140,12 +195,88 @@ fun ExpeditionLogsScreen(
     }
 
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()) }
+    val packedGearCount = remember(gearItems) { gearItems.count { it.isPacked } }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        // 4-Way Sub-Tab Switcher: Field Logs | Tracks & GPX | Gear & Survival | Analytics
+        item(key = "expedition_subtab_switcher") {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                FilterChip(
+                    selected = activeSubTab == 0,
+                    onClick = { activeSubTab = 0 },
+                    leadingIcon = { Icon(Icons.Default.TrackChanges, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Field Logs (${logs.size})", maxLines = 1) },
+                    modifier = Modifier.testTag("expedition_tab_logs")
+                )
+                FilterChip(
+                    selected = activeSubTab == 1,
+                    onClick = { activeSubTab = 1 },
+                    leadingIcon = { Icon(Icons.Default.Route, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Tracks & GPX (${savedTracks.size})", maxLines = 1) },
+                    modifier = Modifier.testTag("expedition_tab_tracks")
+                )
+                FilterChip(
+                    selected = activeSubTab == 2,
+                    onClick = { activeSubTab = 2 },
+                    leadingIcon = { Icon(Icons.Default.Backpack, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Gear ($packedGearCount/${gearItems.size})", maxLines = 1) },
+                    modifier = Modifier.testTag("expedition_tab_gear")
+                )
+                FilterChip(
+                    selected = activeSubTab == 3,
+                    onClick = { activeSubTab = 3 },
+                    leadingIcon = { Icon(Icons.Default.Insights, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Analytics & Life List", maxLines = 1) },
+                    modifier = Modifier.testTag("expedition_tab_analytics")
+                )
+            }
+        }
+
+        if (activeSubTab == 1) {
+            expeditionTracksSection(
+                savedTracks = savedTracks,
+                expeditionLogs = logs,
+                onSaveTrack = onSaveTrack,
+                onDeleteTrack = onDeleteTrack,
+                onShowMessage = onShowToast
+            )
+        } else if (activeSubTab == 2) {
+            gearChecklistSection(
+                allGear = gearItems,
+                selectedFilter = gearFilter,
+                showBiomeKits = showBiomeKits,
+                onSelectFilter = { gearFilter = it },
+                onToggleShowBiomeKits = { showBiomeKits = !showBiomeKits },
+                onOpenAddDialog = {
+                    editingGearItem = null
+                    showGearEditor = true
+                },
+                onEditItem = { item ->
+                    editingGearItem = item
+                    showGearEditor = true
+                },
+                onTogglePacked = onToggleGearPacked,
+                onUpdateQuantity = onUpdateGearQuantity,
+                onDeleteItem = onDeleteGearItem,
+                onLoadBiomeKit = onLoadBiomeGearKit,
+                onResetAllPacked = onResetGearChecklist
+            )
+        } else if (activeSubTab == 3) {
+            biodiversityAnalyticsSection(
+                logs = logs,
+                tracks = savedTracks,
+                allSpecies = allSpecies
+            )
+        } else {
         // Header + Export & Sync Toolbar
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -290,6 +421,7 @@ fun ExpeditionLogsScreen(
                 )
             }
         }
+        }
     }
 
     if (showCreateDialog) {
@@ -308,6 +440,21 @@ fun ExpeditionLogsScreen(
                 onClearPrefill()
             },
             onMessage = onShowToast
+        )
+    }
+
+    if (showGearEditor) {
+        GearItemEditorDialog(
+            editingItem = editingGearItem,
+            onDismiss = {
+                showGearEditor = false
+                editingGearItem = null
+            },
+            onSave = { id, name, category, qty, weightGrams, essential, notes, biomeTag, packed ->
+                onSaveGearItem(id, name, category, qty, weightGrams, essential, notes, biomeTag, packed)
+                showGearEditor = false
+                editingGearItem = null
+            }
         )
     }
 }
@@ -485,8 +632,8 @@ private fun NewExpeditionLogDialog(
     var lat by remember { mutableDoubleStateOf(initial.latitude) }
     var lng by remember { mutableDoubleStateOf(initial.longitude) }
     var photoPath by remember { mutableStateOf(initial.localPhotoPath) }
-    var audioPath by remember { mutableStateOf<String?>(null) }
-    var voiceDurationSec by remember { mutableLongStateOf(0L) }
+    var audioPath by remember { mutableStateOf(initial.localAudioPath) }
+    var voiceDurationSec by remember { mutableLongStateOf(initial.voiceDurationSec) }
     var isRecording by remember { mutableStateOf(false) }
     var recordingElapsed by remember { mutableLongStateOf(0L) }
     var pendingCamFile by remember { mutableStateOf<File?>(null) }
