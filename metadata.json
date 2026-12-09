@@ -1,0 +1,6 @@
+{
+  "name": "FaunaField",
+  "description": "Offline-capable wildlife & bird encyclopedia, AI photo species identifier, geo-tagged field expedition logger with voice memos, community sightings forum, offline map cache, CSV/PDF reports, PHP web companion, and signed release workflow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

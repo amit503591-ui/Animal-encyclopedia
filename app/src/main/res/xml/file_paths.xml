@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="expedition_media" path="expedition_media/" />
+    <files-path name="exports" path="exports/" />
+    <cache-path name="camera_captures" path="camera/" />
+</paths>

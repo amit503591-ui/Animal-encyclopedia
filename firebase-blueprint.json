@@ -1,0 +1,276 @@
+{
+  "entities": {
+    "ResearcherProfile": {
+      "title": "ResearcherProfile",
+      "description": "Private preferences and researcher metadata for a signed-in FaunaField user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Researcher display name."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["en", "es", "fr", "hi", "sw"],
+          "description": "Selected app language code."
+        },
+        "rareAlertsEnabled": {
+          "type": "boolean",
+          "description": "Whether rare species alerts are enabled."
+        },
+        "darkMode": {
+          "type": "string",
+          "enum": ["system", "light", "dark"],
+          "description": "Theme preference."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "preferredLanguage", "rareAlertsEnabled", "darkMode", "createdAt", "updatedAt"]
+    },
+    "ExpeditionLog": {
+      "title": "ExpeditionLog",
+      "description": "Geo-tagged wildlife sighting expedition log with optional photo and voice memo references.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "speciesName": {
+          "type": "string",
+          "description": "Common name of the observed animal or bird."
+        },
+        "scientificName": {
+          "type": "string",
+          "description": "Binomial Latin scientific name."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Mammal", "Bird", "Reptile", "Amphibian", "Marine", "Other"],
+          "description": "Taxonomic category."
+        },
+        "conservationStatus": {
+          "type": "string",
+          "enum": ["LC", "NT", "VU", "EN", "CR"],
+          "description": "IUCN conservation status code."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Field research notes."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "GPS latitude in decimal degrees."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "GPS longitude in decimal degrees."
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Human-readable habitat or park location."
+        },
+        "hasPhoto": {
+          "type": "boolean",
+          "description": "Whether a local field photo is attached."
+        },
+        "hasVoiceMemo": {
+          "type": "boolean",
+          "description": "Whether a local voice memo is attached."
+        },
+        "voiceDurationSec": {
+          "type": "integer",
+          "description": "Length of attached voice memo in seconds."
+        },
+        "localPhotoPath": {
+          "type": "string",
+          "description": "Device-local photo file path."
+        },
+        "localAudioPath": {
+          "type": "string",
+          "description": "Device-local audio memo file path."
+        },
+        "capturedAtMillis": {
+          "type": "integer",
+          "description": "Epoch milliseconds when sighting was captured in the field."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "speciesName",
+        "scientificName",
+        "category",
+        "conservationStatus",
+        "notes",
+        "latitude",
+        "longitude",
+        "locationName",
+        "hasPhoto",
+        "hasVoiceMemo",
+        "voiceDurationSec",
+        "capturedAtMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CommunitySighting": {
+      "title": "CommunitySighting",
+      "description": "Community wildlife forum sighting post with optional rare species alert flag and expert identification notes.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the author."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Public display name of the author."
+        },
+        "speciesName": {
+          "type": "string",
+          "description": "Common name of the observed species."
+        },
+        "scientificName": {
+          "type": "string",
+          "description": "Scientific name of the observed species."
+        },
+        "region": {
+          "type": "string",
+          "description": "Geographic area or national park."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Mammal", "Bird", "Reptile", "Amphibian", "Marine", "Other"],
+          "description": "Taxonomic group."
+        },
+        "conservationStatus": {
+          "type": "string",
+          "enum": ["LC", "NT", "VU", "EN", "CR"],
+          "description": "IUCN conservation status."
+        },
+        "rareAlert": {
+          "type": "boolean",
+          "description": "True if this sighting represents a rare/endangered alert."
+        },
+        "description": {
+          "type": "string",
+          "description": "Sighting description and habitat observations."
+        },
+        "expertTip": {
+          "type": "string",
+          "description": "Field identification tip shared by the observer."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "private"],
+          "description": "Visibility level for forum filtering."
+        },
+        "verificationsCount": {
+          "type": "integer",
+          "description": "Count of community peer verifications."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "authorId",
+        "authorName",
+        "speciesName",
+        "scientificName",
+        "region",
+        "category",
+        "conservationStatus",
+        "rareAlert",
+        "description",
+        "expertTip",
+        "visibility",
+        "verificationsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IdentificationTip": {
+      "title": "IdentificationTip",
+      "description": "Expert identification comment attached to a public community sighting.",
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string",
+          "description": "Parent community sighting document ID."
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Author Firebase Auth UID."
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Author display name."
+        },
+        "tipText": {
+          "type": "string",
+          "description": "Expert field identification advice or comment."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"],
+          "description": "Denormalized visibility matching parent sighting."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["postId", "authorId", "authorName", "tipText", "visibility", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/ResearcherProfile" },
+      "description": "Per-user researcher profile and preferences."
+    },
+    "/users/{userId}/expedition_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ExpeditionLog" },
+      "description": "Synced geo-tagged expedition field logs belonging to a specific user."
+    },
+    "/community_sightings/{postId}": {
+      "schema": { "$ref": "#/entities/CommunitySighting" },
+      "description": "Community wildlife sightings forum posts and rare species alerts."
+    },
+    "/community_sightings/{postId}/tips/{tipId}": {
+      "schema": { "$ref": "#/entities/IdentificationTip" },
+      "description": "Expert identification tips and discussion replies for a sighting."
+    }
+  }
+}

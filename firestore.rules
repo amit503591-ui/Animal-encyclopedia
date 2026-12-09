@@ -1,0 +1,230 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(val) {
+      return val in ['Mammal', 'Bird', 'Reptile', 'Amphibian', 'Marine', 'Other'];
+    }
+
+    function isValidStatus(val) {
+      return val in ['LC', 'NT', 'VU', 'EN', 'CR'];
+    }
+
+    function isValidLanguage(val) {
+      return val in ['en', 'es', 'fr', 'hi', 'sw'];
+    }
+
+    function isValidTheme(val) {
+      return val in ['system', 'light', 'dark'];
+    }
+
+    function isValidResearcherProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.preferredLanguage is string && isValidLanguage(data.preferredLanguage) &&
+             data.rareAlertsEnabled is bool &&
+             data.darkMode is string && isValidTheme(data.darkMode) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExpeditionLog(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.speciesName is string && data.speciesName.size() >= 1 && data.speciesName.size() <= 120 &&
+             data.scientificName is string && data.scientificName.size() <= 120 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.conservationStatus is string && isValidStatus(data.conservationStatus) &&
+             data.notes is string && data.notes.size() <= 2000 &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.locationName is string && data.locationName.size() <= 160 &&
+             data.hasPhoto is bool &&
+             data.hasVoiceMemo is bool &&
+             data.voiceDurationSec is int && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 3600 &&
+             (!('localPhotoPath' in data) || (data.localPhotoPath is string && data.localPhotoPath.size() <= 300)) &&
+             (!('localAudioPath' in data) || (data.localAudioPath is string && data.localAudioPath.size() <= 300)) &&
+             data.capturedAtMillis is int && data.capturedAtMillis >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCommunitySighting(data) {
+      return data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.speciesName is string && data.speciesName.size() >= 1 && data.speciesName.size() <= 120 &&
+             data.scientificName is string && data.scientificName.size() <= 120 &&
+             data.region is string && data.region.size() >= 1 && data.region.size() <= 120 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.conservationStatus is string && isValidStatus(data.conservationStatus) &&
+             data.rareAlert is bool &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 1500 &&
+             data.expertTip is string && data.expertTip.size() <= 1000 &&
+             data.visibility is string && data.visibility in ['public', 'private'] &&
+             data.verificationsCount is int && data.verificationsCount >= 0 && data.verificationsCount <= 100000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIdentificationTip(data, postId) {
+      return data.postId is string && data.postId == postId &&
+             data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.tipText is string && data.tipText.size() >= 1 && data.tipText.size() <= 800 &&
+             data.visibility is string && data.visibility == 'public' &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // 1. User Profile (strictly private to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredLanguage', 'rareAlertsEnabled', 'darkMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'preferredLanguage', 'rareAlertsEnabled', 'darkMode', 'createdAt', 'updatedAt']) &&
+                       isValidResearcherProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidResearcherProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'rareAlertsEnabled', 'darkMode', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Synced Expedition Logs (user-scoped subcollection)
+      match /expedition_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'speciesName', 'scientificName', 'category',
+                           'conservationStatus', 'notes', 'latitude', 'longitude',
+                           'locationName', 'hasPhoto', 'hasVoiceMemo', 'voiceDurationSec',
+                           'capturedAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'speciesName', 'scientificName', 'category',
+                           'conservationStatus', 'notes', 'latitude', 'longitude',
+                           'locationName', 'hasPhoto', 'hasVoiceMemo', 'voiceDurationSec',
+                           'localPhotoPath', 'localAudioPath', 'capturedAtMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExpeditionLog(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         isValidExpeditionLog(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'speciesName', 'scientificName', 'category', 'conservationStatus',
+                           'notes', 'latitude', 'longitude', 'locationName',
+                           'hasPhoto', 'hasVoiceMemo', 'voiceDurationSec',
+                           'localPhotoPath', 'localAudioPath', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+
+    // 3. Community Wildlife Sightings Forum
+    match /community_sightings/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) &&
+                    (existing().visibility == 'public' || existing().authorId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (resource.data.visibility == 'public' || resource.data.authorId == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(postId) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().verificationsCount == 0 &&
+                       incoming().keys().hasAll([
+                         'authorId', 'authorName', 'speciesName', 'scientificName',
+                         'region', 'category', 'conservationStatus', 'rareAlert',
+                         'description', 'expertTip', 'visibility', 'verificationsCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorId', 'authorName', 'speciesName', 'scientificName',
+                         'region', 'category', 'conservationStatus', 'rareAlert',
+                         'description', 'expertTip', 'visibility', 'verificationsCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCommunitySighting(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(postId) &&
+                       isValidCommunitySighting(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Author edits post content
+                         (existing().authorId == request.auth.uid &&
+                          incoming().verificationsCount == existing().verificationsCount &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'speciesName', 'scientificName', 'region', 'category',
+                            'conservationStatus', 'rareAlert', 'description',
+                            'expertTip', 'visibility', 'updatedAt'
+                          ])) ||
+                         // Action 2: Community member verifies a public sighting (+1)
+                         (existing().visibility == 'public' &&
+                          incoming().verificationsCount == existing().verificationsCount + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'verificationsCount', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(postId) && existing().authorId == request.auth.uid;
+
+      // 4. Expert Identification Tips subcollection
+      match /tips/{tipId} {
+        allow get: if isSignedIn() && isValidId(postId) && isValidId(tipId) &&
+                      (existing().visibility == 'public' || existing().authorId == request.auth.uid);
+        allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+        allow create: if isSignedIn() &&
+                         isValidId(postId) &&
+                         isValidId(tipId) &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().keys().hasAll(['postId', 'authorId', 'authorName', 'tipText', 'visibility', 'createdAt']) &&
+                         incoming().keys().hasOnly(['postId', 'authorId', 'authorName', 'tipText', 'visibility', 'createdAt']) &&
+                         isValidIdentificationTip(incoming(), postId) &&
+                         exists(/databases/$(database)/documents/community_sightings/$(postId)) &&
+                         get(/databases/$(database)/documents/community_sightings/$(postId)).data.visibility == 'public';
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(tipId) && existing().authorId == request.auth.uid;
+      }
+    }
+  }
+}
