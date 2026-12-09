@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
@@ -231,18 +232,34 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // Dark Mode
+            // Day / Light & Night / Dark Mode
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = if (prefs.darkMode == "light") Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.darkModeLabel, style = MaterialTheme.typography.titleSmall)
+                    Text("Day / Night Display Mode", style = MaterialTheme.typography.titleSmall)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("system" to "System", "light" to "Parchment", "dark" to "Nocturnal").forEach { (key, label) ->
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "light" to "Light / Day",
+                        "dark" to "Dark / Night",
+                        "system" to "System"
+                    ).forEach { (key, label) ->
                         FilterChip(
                             selected = prefs.darkMode == key,
                             onClick = { onSetDarkMode(key) },
+                            leadingIcon = when (key) {
+                                "light" -> ({ Icon(Icons.Default.LightMode, contentDescription = null, modifier = Modifier.size(16.dp)) })
+                                "dark" -> ({ Icon(Icons.Default.DarkMode, contentDescription = null, modifier = Modifier.size(16.dp)) })
+                                else -> null
+                            },
                             label = { Text(label) },
                             modifier = Modifier.testTag("theme_chip_$key")
                         )

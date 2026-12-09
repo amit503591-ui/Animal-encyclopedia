@@ -237,7 +237,7 @@ object Localization {
             tabIdentify = "Identify",
             tabExpeditions = "Logs",
             tabCommunity = "Forum",
-            tabExplore = "Maps",
+            tabExplore = "Explore",
             searchPlaceholder = "Search animals, birds, habitats...",
             offlineBadge = "OFFLINE",
             onlineBadge = "ONLINE",

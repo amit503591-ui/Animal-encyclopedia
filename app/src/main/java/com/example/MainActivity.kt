@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TrackChanges
@@ -96,6 +98,7 @@ import com.example.util.ConnectivityMonitor
 import com.example.util.Localization
 import com.example.util.OfflineMapTileManager
 import com.example.util.RareSpeciesNotifier
+import com.example.util.WildernessWeatherManager
 import com.example.viewmodel.FaunaFieldViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
@@ -185,6 +188,7 @@ private fun FaunaFieldShell(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val tileManager = remember(context) { OfflineMapTileManager(context.applicationContext) }
+    val weatherManager = remember(context) { WildernessWeatherManager(context.applicationContext) }
 
     val viewModel: FaunaFieldViewModel = viewModel(
         key = sessionUid,
@@ -204,6 +208,7 @@ private fun FaunaFieldShell(
                     preferences = appPrefs,
                     connectivityMonitor = ConnectivityMonitor(app),
                     mapTileManager = OfflineMapTileManager(app),
+                    weatherManager = WildernessWeatherManager(app),
                     onRareAlertReceived = { species, region, status ->
                         RareSpeciesNotifier.notifyRareSighting(app, species, region, status)
                     }
@@ -227,6 +232,8 @@ private fun FaunaFieldShell(
     val expeditionLogs by viewModel.expeditionLogs.collectAsStateWithLifecycle()
     val cachedRegions by viewModel.cachedMapRegions.collectAsStateWithLifecycle()
     val cachingRegionId by viewModel.cachingRegionId.collectAsStateWithLifecycle()
+    val cachedWeatherForecasts by viewModel.cachedWeatherForecasts.collectAsStateWithLifecycle()
+    val cachingWeatherRegionId by viewModel.cachingWeatherRegionId.collectAsStateWithLifecycle()
     val sightseeingState by viewModel.sightseeingState.collectAsStateWithLifecycle()
     val communitySightingsState by viewModel.communitySightingsState.collectAsStateWithLifecycle()
     val selectedTipsState by viewModel.selectedSightingTips.collectAsStateWithLifecycle()
@@ -316,6 +323,23 @@ private fun FaunaFieldShell(
                         containerColor = MaterialTheme.colorScheme.background
                     ),
                     actions = {
+                        val isCurrentlyDark = when (prefs.darkMode) {
+                            "dark" -> true
+                            "light" -> false
+                            else -> isSystemInDarkTheme()
+                        }
+                        IconButton(
+                            onClick = {
+                                val nextMode = if (isCurrentlyDark) "light" else "dark"
+                                viewModel.setDarkMode(nextMode)
+                            },
+                            modifier = Modifier.testTag("day_night_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrentlyDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = if (isCurrentlyDark) "Switch to Light / Day Mode" else "Switch to Dark / Night Mode"
+                            )
+                        }
                         IconButton(
                             onClick = { showSettings = true },
                             modifier = Modifier.testTag("settings_button")
@@ -478,15 +502,22 @@ private fun FaunaFieldShell(
                                 )
                                 4 -> ExploreMapsScreen(
                                     cachedRegions = cachedRegions,
+                                    cachedWeatherForecasts = cachedWeatherForecasts,
                                     presets = viewModel.mapPresets,
                                     cachingRegionId = cachingRegionId,
+                                    cachingWeatherRegionId = cachingWeatherRegionId,
+                                    isOnline = isOnline,
                                     sightseeingState = sightseeingState,
                                     tileManager = tileManager,
+                                    weatherManager = weatherManager,
                                     initialSightseeingQuery = initialSightseeingQuery,
                                     strings = strings,
                                     onClearInitialQuery = { initialSightseeingQuery = null },
                                     onCachePreset = viewModel::cacheWildernessRegion,
                                     onDeleteCachedRegion = viewModel::deleteCachedRegion,
+                                    onCachePresetWeather = viewModel::cachePresetWeather,
+                                    onCacheCoordinatesWeather = viewModel::cacheWildernessWeather,
+                                    onDeleteCachedWeather = viewModel::deleteCachedWeather,
                                     onSuggestAreas = viewModel::suggestSightseeingAreas
                                 )
                             }

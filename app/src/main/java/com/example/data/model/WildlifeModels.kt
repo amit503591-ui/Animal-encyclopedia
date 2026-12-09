@@ -172,3 +172,62 @@ data class AppPreferencesState(
     val offlineMode: Boolean = false,
     val rareAlertsEnabled: Boolean = true
 )
+
+@Entity(tableName = "cached_weather_forecasts")
+data class CachedWeatherForecastEntity(
+    @PrimaryKey val regionId: String,
+    val regionName: String,
+    val country: String,
+    val latitude: Double,
+    val longitude: Double,
+    val elevationMeters: Double,
+    val fetchedAtMillis: Long,
+    val currentTempC: Double,
+    val apparentTempC: Double,
+    val humidityPercent: Int,
+    val windSpeedKmh: Double,
+    val windGustsKmh: Double,
+    val windDirectionDeg: Int,
+    val surfacePressureHpa: Double,
+    val pressureTrend: String, // Rising, Steady, Falling
+    val cloudCoverPercent: Int,
+    val visibilityMeters: Double,
+    val uvIndexMax: Double,
+    val weatherCode: Int,
+    val fieldSafetyLevel: String, // OPTIMAL, CAUTION, HAZARD
+    val fieldAdvisory: String,
+    val wildlifeWindowNote: String,
+    val sunriseTime: String,
+    val sunsetTime: String,
+    val hourlyJson: String,
+    val dailyJson: String,
+    val radarZoom: Int,
+    val radarFrameTimestampsCsv: String,
+    val radarFrameLabelsCsv: String,
+    val radarTileCount: Int,
+    val radarCacheSizeKb: Long
+)
+
+data class HourlyWeatherPoint(
+    val timeLabel: String,
+    val tempC: Double,
+    val precipProbPercent: Int,
+    val precipMm: Double,
+    val windKmh: Double,
+    val pressureHpa: Double,
+    val weatherCode: Int
+)
+
+data class DailyWeatherPoint(
+    val dateLabel: String,
+    val weatherCode: Int,
+    val tempMaxC: Double,
+    val tempMinC: Double,
+    val precipProbMax: Int,
+    val precipSumMm: Double,
+    val windMaxKmh: Double,
+    val uvMax: Double,
+    val sunrise: String,
+    val sunset: String
+)
+

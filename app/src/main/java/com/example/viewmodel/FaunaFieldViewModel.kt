@@ -10,6 +10,7 @@ import com.example.data.local.WildlifeSeedData
 import com.example.data.model.AiIdentificationResult
 import com.example.data.model.AppPreferencesState
 import com.example.data.model.CachedMapRegionEntity
+import com.example.data.model.CachedWeatherForecastEntity
 import com.example.data.model.CommunitySighting
 import com.example.data.model.IdentificationTip
 import com.example.data.model.LocalExpeditionLogEntity
@@ -21,6 +22,7 @@ import com.example.data.remote.WildlifeAiRepository
 import com.example.util.ConnectivityMonitor
 import com.example.util.OfflineMapTileManager
 import com.example.util.WildernessRegionPreset
+import com.example.util.WildernessWeatherManager
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -47,6 +49,7 @@ class FaunaFieldViewModel(
     private val preferences: AppPreferences,
     private val connectivityMonitor: ConnectivityMonitor,
     private val mapTileManager: OfflineMapTileManager,
+    private val weatherManager: WildernessWeatherManager,
     private val onRareAlertReceived: (speciesName: String, region: String, status: String) -> Unit
 ) : ViewModel() {
 
@@ -156,6 +159,18 @@ class FaunaFieldViewModel(
 
     private val _cachingRegionId = MutableStateFlow<String?>(null)
     val cachingRegionId: StateFlow<String?> = _cachingRegionId.asStateFlow()
+
+    // --- Offline Cached Wilderness Weather & Precipitation Radar ---
+    val cachedWeatherForecasts: StateFlow<List<CachedWeatherForecastEntity>> = database.cachedWeatherDao()
+        .observeCachedWeather()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList()
+        )
+
+    private val _cachingWeatherRegionId = MutableStateFlow<String?>(null)
+    val cachingWeatherRegionId: StateFlow<String?> = _cachingWeatherRegionId.asStateFlow()
 
     // --- Community Forum (Two-Tier Flow Error Unwrapping; never attaches listener in Guest Mode) ---
     private val notifiedRareIds = mutableSetOf<String>()
@@ -593,6 +608,54 @@ class FaunaFieldViewModel(
         viewModelScope.launch {
             database.cachedMapDao().deleteRegion(id)
             _statusBanner.value = "Removed offline map cache."
+        }
+    }
+
+    fun cacheWildernessWeather(
+        regionId: String,
+        regionName: String,
+        country: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        if (!isEffectiveOnline.value) {
+            _statusBanner.value = "Go online to download a fresh 7-day wilderness weather & radar pack."
+            return
+        }
+        viewModelScope.launch {
+            _cachingWeatherRegionId.value = regionId
+            val result = weatherManager.fetchAndCacheWildernessWeather(
+                regionId = regionId,
+                regionName = regionName,
+                country = country,
+                latitude = latitude,
+                longitude = longitude
+            )
+            _cachingWeatherRegionId.value = null
+            result.onSuccess { entity ->
+                database.cachedWeatherDao().upsertWeather(entity)
+                _statusBanner.value = "Cached offline weather & radar for ${entity.regionName} (${entity.radarCacheSizeKb} KB)."
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "Weather & radar caching failed."
+            }
+        }
+    }
+
+    fun cachePresetWeather(preset: WildernessRegionPreset) {
+        cacheWildernessWeather(
+            regionId = preset.id,
+            regionName = preset.name,
+            country = preset.country,
+            latitude = preset.centerLat,
+            longitude = preset.centerLng
+        )
+    }
+
+    fun deleteCachedWeather(regionId: String) {
+        viewModelScope.launch {
+            database.cachedWeatherDao().deleteWeather(regionId)
+            weatherManager.deleteCachedRadarFiles(regionId)
+            _statusBanner.value = "Removed offline weather & radar pack."
         }
     }
 

@@ -8,7 +8,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.CachedMapRegionEntity
+import com.example.data.model.CachedWeatherForecastEntity
 import com.example.data.model.LocalExpeditionLogEntity
 import com.example.data.model.WildlifeSpeciesEntity
 import kotlinx.coroutines.flow.Flow
@@ -67,23 +70,80 @@ interface CachedMapDao {
     suspend fun deleteRegion(id: String)
 }
 
+@Dao
+interface CachedWeatherDao {
+    @Query("SELECT * FROM cached_weather_forecasts ORDER BY fetchedAtMillis DESC")
+    fun observeCachedWeather(): Flow<List<CachedWeatherForecastEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWeather(forecast: CachedWeatherForecastEntity)
+
+    @Query("DELETE FROM cached_weather_forecasts WHERE regionId = :regionId")
+    suspend fun deleteWeather(regionId: String)
+}
+
 @Database(
     entities = [
         WildlifeSpeciesEntity::class,
         LocalExpeditionLogEntity::class,
-        CachedMapRegionEntity::class
+        CachedMapRegionEntity::class,
+        CachedWeatherForecastEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class FaunaDatabase : RoomDatabase() {
     abstract fun speciesDao(): WildlifeSpeciesDao
     abstract fun expeditionDao(): LocalExpeditionDao
     abstract fun cachedMapDao(): CachedMapDao
+    abstract fun cachedWeatherDao(): CachedWeatherDao
 
     companion object {
         @Volatile
         private var INSTANCE: FaunaDatabase? = null
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_weather_forecasts` (
+                        `regionId` TEXT NOT NULL,
+                        `regionName` TEXT NOT NULL,
+                        `country` TEXT NOT NULL,
+                        `latitude` REAL NOT NULL,
+                        `longitude` REAL NOT NULL,
+                        `elevationMeters` REAL NOT NULL,
+                        `fetchedAtMillis` INTEGER NOT NULL,
+                        `currentTempC` REAL NOT NULL,
+                        `apparentTempC` REAL NOT NULL,
+                        `humidityPercent` INTEGER NOT NULL,
+                        `windSpeedKmh` REAL NOT NULL,
+                        `windGustsKmh` REAL NOT NULL,
+                        `windDirectionDeg` INTEGER NOT NULL,
+                        `surfacePressureHpa` REAL NOT NULL,
+                        `pressureTrend` TEXT NOT NULL,
+                        `cloudCoverPercent` INTEGER NOT NULL,
+                        `visibilityMeters` REAL NOT NULL,
+                        `uvIndexMax` REAL NOT NULL,
+                        `weatherCode` INTEGER NOT NULL,
+                        `fieldSafetyLevel` TEXT NOT NULL,
+                        `fieldAdvisory` TEXT NOT NULL,
+                        `wildlifeWindowNote` TEXT NOT NULL,
+                        `sunriseTime` TEXT NOT NULL,
+                        `sunsetTime` TEXT NOT NULL,
+                        `hourlyJson` TEXT NOT NULL,
+                        `dailyJson` TEXT NOT NULL,
+                        `radarZoom` INTEGER NOT NULL,
+                        `radarFrameTimestampsCsv` TEXT NOT NULL,
+                        `radarFrameLabelsCsv` TEXT NOT NULL,
+                        `radarTileCount` INTEGER NOT NULL,
+                        `radarCacheSizeKb` INTEGER NOT NULL,
+                        PRIMARY KEY(`regionId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): FaunaDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -91,8 +151,12 @@ abstract class FaunaDatabase : RoomDatabase() {
                     context.applicationContext,
                     FaunaDatabase::class.java,
                     "faunafield_offline.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
 }
+
