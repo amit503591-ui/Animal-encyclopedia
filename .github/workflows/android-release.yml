@@ -30,6 +30,42 @@ jobs:
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Verify or restore Firebase google-services.json
+        id: firebase_config
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f "app/google-services.json" ]; then
+            echo "injected_from_secret=false" >> "$GITHUB_OUTPUT"
+            echo "Found committed app/google-services.json."
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            echo "injected_from_secret=true" >> "$GITHUB_OUTPUT"
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "injected_from_secret=true" >> "$GITHUB_OUTPUT"
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          else
+            echo "injected_from_secret=false" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::app/google-services.json is missing. Commit it or set GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets before releasing."
+              exit 1
+            fi
+            echo "::warning::app/google-services.json is not present and GOOGLE_SERVICES_JSON_BASE64 secret is unset. Commit app/google-services.json or add GOOGLE_SERVICES_JSON_BASE64 to enable Firebase Auth & Firestore in CI builds."
+          fi
+
+          if [ -f "app/google-services.json" ]; then
+            if ! grep -q "com.aistudio.faunafield.wlrkqx" app/google-services.json; then
+              echo "::error::app/google-services.json does not contain package com.aistudio.faunafield.wlrkqx."
+              exit 1
+            fi
+            if ! grep -q '"client_type": 3' app/google-services.json; then
+              echo "::warning::No Web OAuth client (client_type 3) detected in app/google-services.json; Google Sign-In requires a Web OAuth client."
+            fi
+          fi
+
       - name: Check release signing secrets
         id: signing
         env:
@@ -146,10 +182,6 @@ jobs:
           sha256sum "$SIGNED_APK" "app/build/outputs/bundle/release/app-release.aab" \
             > "app/build/outputs/apk/release/SHA256SUMS.txt"
 
-      - name: Scrub temporary keystore and staging files
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/release-upload-key.jks" "${RUNNER_TEMP}/faunafield-aligned.apk"
-
       - name: Upload Signed Release APK, AAB & Checksums
         if: steps.signing.outputs.has_secrets == 'true'
         uses: actions/upload-artifact@v6
@@ -199,3 +231,11 @@ jobs:
           name: faunafield-debug-preview-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
+
+      - name: Scrub temporary keystore and staging files
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/release-upload-key.jks" "${RUNNER_TEMP}/faunafield-aligned.apk"
+          if [ "${{ steps.firebase_config.outputs.injected_from_secret }}" = "true" ]; then
+            rm -f "app/google-services.json"
+          fi
