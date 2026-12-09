@@ -29,6 +29,8 @@ jobs:
 
       - name: Setup Gradle caching
         uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: current
 
       - name: Verify or restore Firebase google-services.json
         id: firebase_config
@@ -135,8 +137,7 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.STORE_PASSWORD }}
         run: |
-          chmod +x ./gradlew
-          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+          gradle :app:assembleRelease :app:bundleRelease --no-daemon
 
       - name: Align & Sign Release APK with V2/V3 Schemes
         if: steps.signing.outputs.has_secrets == 'true'
@@ -221,8 +222,7 @@ jobs:
       - name: Build Debug Preview APK & Verify Release Compilation
         if: steps.signing.outputs.has_secrets != 'true'
         run: |
-          chmod +x ./gradlew
-          ./gradlew :app:assembleDebug :app:compileReleaseKotlin :app:lintVitalRelease --no-daemon
+          gradle :app:assembleDebug :app:compileReleaseKotlin :app:lintVitalRelease --no-daemon
 
       - name: Upload Debug Preview APK Artifact
         if: steps.signing.outputs.has_secrets != 'true'
